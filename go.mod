@@ -1,15 +1,15 @@
 module github.com/go-pkgz/notify
 
-go 1.25.0
+go 1.26.0
 
 require (
 	github.com/go-pkgz/email v0.9.0
 	github.com/go-pkgz/lgr v0.14.0
 	github.com/go-pkgz/repeater/v2 v2.3.0
 	github.com/microcosm-cc/bluemonday v1.0.27
-	github.com/slack-go/slack v0.29.0
+	github.com/slack-go/slack v0.36.0
 	github.com/stretchr/testify v1.12.1
-	golang.org/x/net v0.58.0
+	golang.org/x/net v0.63.0
 )
 
 require (
