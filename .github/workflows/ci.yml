@@ -39,10 +39,17 @@ jobs:
         env:
           TZ: "America/Chicago"
 
+      - name: test telegram on 32-bit
+        # telegram chat ids can need more than 32 bits, which only a 32-bit build shows
+        run: go test -timeout=60s -run 'Telegram' ./...
+        env:
+          GOARCH: "386"
+          TZ: "America/Chicago"
+
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.15.0
+          version: v2.16.0
 
       - name: submit coverage
         run: |
