@@ -793,7 +793,7 @@ func mockTelegramServer(h http.HandlerFunc) *httptest.Server {
 	return httptest.NewServer(mux)
 }
 
-const fixtureToken = "1234567:SECRET-TOK_EN-x"
+const fixtureToken = "7123456789:SECRET-TOK_EN-x"
 
 // TestTelegram_APIURLRejectsUnusableValues covers the validation a caller-supplied base needs.
 // Every request built from it carries the bot token in its path, so a base that resolves somewhere
