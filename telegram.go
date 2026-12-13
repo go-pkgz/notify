@@ -716,7 +716,7 @@ func looksLikeBotToken(token string) bool {
 	if !found || len(secret) < 8 {
 		return false
 	}
-	if _, err := strconv.Atoi(id); err != nil {
+	if _, err := strconv.ParseInt(id, 10, 64); err != nil {
 		return false
 	}
 	return true
