@@ -359,6 +359,58 @@ func TestTelegram_ProcessUpdateFlow(t *testing.T) {
 	assert.Empty(t, tb.requests.data, "expired token should be cleaned up despite the error")
 }
 
+func TestTelegram_ProcessUpdateReplies(t *testing.T) {
+	update := func(chatID string) string {
+		return `{"result":[{"update_id":1000,"message":{"chat":{"id":` + chatID +
+			`,"first_name":"Joe","type":"private"},"text":"/start token"}}]}`
+	}
+	tbl := []struct {
+		name      string
+		chatID    string
+		expires   time.Duration
+		wantReply string
+		wantErr   string
+	}{
+		{name: "pending request", chatID: "313131313", expires: time.Minute, wantReply: "ok"},
+		{name: "expired request", chatID: "313131313", expires: -time.Minute, wantReply: "error", wantErr: "request is not found"},
+		{name: "chat id wider than 32 bits", chatID: "9007199254740001", expires: time.Minute, wantReply: "ok"},
+		{name: "negative chat id wider than 32 bits", chatID: "-1009007199254740", expires: time.Minute, wantReply: "ok"},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var replies, chatIDs []string
+			ts := mockTelegramServer(func(w http.ResponseWriter, r *http.Request) {
+				var msg telegramMsg
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&msg))
+				mu.Lock()
+				replies = append(replies, msg.Text)
+				chatIDs = append(chatIDs, r.URL.Query().Get("chat_id"))
+				mu.Unlock()
+				_, _ = w.Write([]byte(sendMessageResp))
+			})
+			defer ts.Close()
+			tb, err := NewTelegram(TelegramParams{Token: "xxxsupersecretxxx", ErrorMsg: "error", SuccessMsg: "ok", apiPrefix: ts.URL + "/"})
+			require.NoError(t, err)
+
+			tb.AddToken("token", "user", "site", time.Now().Add(tt.expires))
+			require.NoError(t, tb.ProcessUpdate(context.Background(), update(tt.chatID)))
+			mu.Lock()
+			assert.Equal(t, []string{tt.wantReply}, replies)
+			assert.Equal(t, []string{tt.chatID}, chatIDs)
+			mu.Unlock()
+
+			tgID, _, err := tb.CheckToken("token", "user")
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.chatID, tgID)
+		})
+	}
+}
+
 const sendMessageResp = `{
   "ok": true,
   "result": {
@@ -620,7 +672,7 @@ func TestTelegram_ConcurrentConfirmAndCheck(t *testing.T) {
 		token := fmt.Sprintf("token-%d", i)
 		tb.AddToken(token, "user", "site", time.Now().Add(time.Minute))
 
-		var upd TelegramUpdate
+		var upd telegramUpdate
 		raw := fmt.Sprintf(`{"result":[{"update_id":%d,"message":{"chat":{"id":313131313,"type":"private"},"text":"/start %s"}}]}`, i, token)
 		require.NoError(t, json.Unmarshal([]byte(raw), &upd))
 
