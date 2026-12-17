@@ -1186,7 +1186,6 @@ func TestTelegram_SendMessageNotRepeatedOnLostAnswer(t *testing.T) {
 		"Request in lower case": func() error {
 			return tb.Request(context.Background(), "sendmessage?chat_id=1", []byte(`{"text":"text"}`), &struct{}{})
 		},
-		// without a body the parameters travel in the query, as sendText sent them before
 		"Request without a body": func() error {
 			return tb.Request(context.Background(), "sendMessage?chat_id=1&text=text", nil, &struct{}{})
 		},
