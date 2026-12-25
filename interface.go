@@ -3,6 +3,7 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -38,7 +39,8 @@ func Send(ctx context.Context, notifiers []Notifier, destination, text string) e
 		return catchAll.Send(ctx, destination, text)
 	}
 	if !found {
-		return fmt.Errorf("unsupported destination schema: %s", destination)
+		// not the destination itself: a webhook URL that lost its scheme still has the secret path
+		return errors.New("unsupported destination schema: no scheme in destination")
 	}
 	return fmt.Errorf("unsupported destination schema: %s", scheme)
 }

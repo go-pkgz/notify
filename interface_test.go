@@ -21,7 +21,7 @@ func TestSend(t *testing.T) {
 		"unsupported destination schema: mailto")
 	require.EqualError(t,
 		Send(ctx, notifiers, "bad destination", ""),
-		"unsupported destination schema: bad destination")
+		"unsupported destination schema: no scheme in destination")
 
 	cancel()
 	require.EqualError(t,
@@ -67,8 +67,9 @@ func TestSend_SchemeMatch(t *testing.T) {
 		"secure://example.org":     "sent by secure",
 		"SECURE://example.org":     "sent by secure",
 		"ftp://example.org":        "unsupported destination schema: ftp",
-		"nothing":                  "unsupported destination schema: nothing",
-		"":                         "unsupported destination schema: ",
+		"nothing":                  "unsupported destination schema: no scheme in destination",
+		"example.org/hook/secret":  "unsupported destination schema: no scheme in destination",
+		"":                         "unsupported destination schema: no scheme in destination",
 	} {
 		t.Run(destination, func(t *testing.T) {
 			require.EqualError(t, Send(context.Background(), notifiers, destination, ""), want)
