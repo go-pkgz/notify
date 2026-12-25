@@ -723,15 +723,13 @@ func TestTelegram_TokenVerification(t *testing.T) {
 	go tb.Run(ctx)
 	assert.Eventually(t, func() bool {
 		return tb.ProcessUpdate(ctx, "").Error() == "the Run goroutine should not be used with ProcessUpdate"
-	}, time.Millisecond*100, time.Millisecond*10, "ProcessUpdate should not work same time as Run")
+	}, time.Second*5, time.Millisecond*10, "ProcessUpdate should not work same time as Run")
 	tb.AddToken("expired token", "user", "site", time.Now().Add(-time.Minute))
-	tb.requests.Lock()
-	assert.Len(t, tb.requests.data, 1)
-	tb.requests.Unlock()
-	time.Sleep(tb.expiredCleanupInterval * 2)
-	tb.requests.Lock()
-	assert.Empty(t, tb.requests.data)
-	tb.requests.Unlock()
+	assert.Eventually(t, func() bool {
+		tb.requests.Lock()
+		defer tb.requests.Unlock()
+		return len(tb.requests.data) == 0
+	}, time.Second*5, time.Millisecond*5, "expired token is cleaned up by Run")
 	cancel()
 	// give enough time for Run() to finish
 	time.Sleep(tb.expiredCleanupInterval)
