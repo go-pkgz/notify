@@ -11,6 +11,7 @@ import (
 	"net/http"
 	neturl "net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -145,7 +146,8 @@ func (t *Telegram) Send(ctx context.Context, destination, text string) error {
 }
 
 // TelegramSupportedHTML returns HTML with only tags allowed in Telegram HTML message payload, also trims ending newlines.
-// The end of a paragraph or a list item and a line break become a newline, h1-h3 become <b> and h4-h6 become <i><b>.
+// The end of a paragraph or a list item and a line break become a newline, h1-h3 become <b>, h4-h6 become <i><b> and
+// <span class="tg-spoiler"> becomes <tg-spoiler>.
 //
 // https://core.telegram.org/bots/api#html-style, https://core.telegram.org/api/entities#allowed-entities
 func TelegramSupportedHTML(htmlText string) string {
@@ -155,6 +157,7 @@ func TelegramSupportedHTML(htmlText string) string {
 	p.AllowAttrs("href").OnElements("a")
 	p.AllowAttrs("class").OnElements("code")
 	p.AllowAttrs("title").OnElements("tg-spoiler")
+	p.AllowNoAttrs().OnElements("tg-spoiler")
 	p.AllowAttrs("emoji-id").OnElements("tg-emoji")
 	p.AllowAttrs("language").OnElements("pre")
 	return strings.TrimRight(p.Sanitize(adjustedHTMLText), "\n")
@@ -186,11 +189,22 @@ func adjustHTMLTags(htmlText string) string {
 	buff := strings.Builder{}
 	tokenizer := html.NewTokenizer(strings.NewReader(htmlText))
 	newlinePending := false // a block ended, the next text or opening tag starts on a new line
+	var spans []string      // names of the tags for the open spans, tg-spoiler or span
 	for {
 		if tokenizer.Next() == html.ErrorToken {
 			return buff.String()
 		}
 		token := tokenizer.Token()
+		// the sanitizer can't keep <span class="tg-spoiler"> and drop other spans, so use the other tag of telegram for it
+		if token.Data == "span" && token.Type == html.StartTagToken {
+			if slices.Contains(token.Attr, html.Attribute{Key: "class", Val: "tg-spoiler"}) {
+				token = html.Token{Type: html.StartTagToken, Data: "tg-spoiler"}
+			}
+			spans = append(spans, token.Data)
+		}
+		if token.Data == "span" && token.Type == html.EndTagToken && len(spans) > 0 {
+			token.Data, spans = spans[len(spans)-1], spans[:len(spans)-1]
+		}
 		switch token.Type {
 		case html.TextToken:
 			// the tokenizer has already turned "\r\n" into "\n"

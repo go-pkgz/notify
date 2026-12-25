@@ -166,12 +166,11 @@ The end ...`
 	assert.Equal(t, cleanText, TelegramSupportedHTML(text))
 
 	// taken from https://core.telegram.org/bots/api#html-style
-	// `<tg-spoiler>spoiler</tg-spoiler>` for some reason doesn't work as expected, tag is stripped by bluemonday
-	// also, there is no way to allow <span class="tg-spoiler"> but not empty spans
 	telegramExampleTest := `<b>bold</b>, <strong>bold</strong>
 <i>italic</i>, <em>italic</em>
 <u>underline</u>, <ins>underline</ins>
 <s>strikethrough</s>, <strike>strikethrough</strike>, <del>strikethrough</del>
+<tg-spoiler>spoiler</tg-spoiler>
 <b>bold <i>italic bold <s>italic bold strikethrough italic bold strikethrough</s> <u>underline italic bold</u></i> bold</b>
 <a href="http://www.example.com/">inline URL</a>
 <a href="tg://user?id=123456789">inline mention of a user</a>
@@ -181,6 +180,9 @@ The end ...`
 <pre><code class="language-python">pre-formatted fixed-width code block written in the Python programming language</code></pre>
 <blockquote>Block quotation started\nBlock quotation continued\nThe last line of the block quotation</blockquote>`
 	assert.Equal(t, telegramExampleTest, TelegramSupportedHTML(telegramExampleTest))
+
+	spans := `<span class="tg-spoiler">a<span>b</span><b>c</b></span>, <span>d<span class="tg-spoiler">e</span>f</span>, <span class="x">g</span></span>`
+	assert.Equal(t, `<tg-spoiler>ab<b>c</b></tg-spoiler>, d<tg-spoiler>e</tg-spoiler>f, g`, TelegramSupportedHTML(spans))
 
 	username := "test<user>"
 	cleanUsername := "test&lt;user&gt;"

@@ -171,7 +171,7 @@ Text over 4096 characters after entity parsing is rejected by Telegram; split it
 
 #### HTML Formatting
 
-parseMode `HTML` supports [limited set of tags](https://core.telegram.org/bots/api#html-style), so the package provides the `TelegramSupportedHTML` function, which strips all unsupported tags and replaces `h1-h3` with `<b>` and `h4-h6` with `<i><b>` to preserve formatting. The end of a paragraph or a list item and a line break become a newline, unless the HTML already has one there, and trailing newlines are removed.
+parseMode `HTML` supports [limited set of tags](https://core.telegram.org/bots/api#html-style), so the package provides the `TelegramSupportedHTML` function, which strips all unsupported tags and replaces `h1-h3` with `<b>`, `h4-h6` with `<i><b>` and `<span class="tg-spoiler">` with `<tg-spoiler>` to preserve formatting. The end of a paragraph or a list item and a line break become a newline, unless the HTML already has one there, and trailing newlines are removed.
 
 If you want to post text into HTML tag like `<a>text</a>`, you can use `EscapeTelegramText` method to escape it (by replacing symbols `&`, `<`, `>` with `&amp;`, `&lt;`, `&gt;`).
 
