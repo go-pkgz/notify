@@ -669,11 +669,14 @@ var botTokenRe = regexp.MustCompile(`\d+:[A-Za-z0-9_-]{8,}`)
 
 // redactToken removes the bot token from an error before it reaches a caller's log.
 //
-// Two routes, and the second only exists once APIURL can point somewhere the operator chose. The
-// token is part of every API URL, so a transport failure carries it in *url.Error's URL field. And
-// the upstream decides the text of an API error: something standing in for Telegram can echo the
-// request URI into its description, in whatever encoding it likes, so scrubbing the token itself is
-// what holds rather than matching a URL shape.
+// The token is part of every API URL, so it is in the URL field of a transport error. The server has a say in
+// the rest: the cause of a transport error can quote its answer, a redirect URL is the Location header as sent,
+// and an API error or a failed read of the body has its text in it. Something standing in for Telegram can echo
+// the request there in whatever encoding it likes, so these texts are scrubbed of the token itself, and withheld
+// if it may still be in them. See redactText.
+//
+// Returned unchanged are errors that quote nothing of the answer: network errors, errors wrapping
+// context.Canceled and an invalid escape in the configured token or URL.
 func (t *Telegram) redactToken(err error) error {
 	if err == nil || t.Token == "" {
 		return err
@@ -700,6 +703,10 @@ func (t *Telegram) redactToken(err error) error {
 	// sign in them, as in the zone of an IPv6 address, is not an escape
 	var opErr *net.OpError
 	if errors.As(err, &opErr) || errors.Is(err, context.Canceled) {
+		return err
+	}
+	// three characters of the request URL at most, and nothing was sent
+	if _, ok := err.(neturl.EscapeError); ok {
 		return err
 	}
 

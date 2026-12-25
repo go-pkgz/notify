@@ -3,9 +3,15 @@ package notify
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -142,9 +149,9 @@ func TestWebhook_String(t *testing.T) {
 func TestWebhook_SendErrorHidesPath(t *testing.T) {
 	ts := httptest.NewServer(http.NotFoundHandler())
 	host := ts.URL
-	ts.Close() // a request to it fails, and the error of the http client names the URL
+	ts.Close()
 
-	echo := func(format string) string { // a server that puts the address of the request into a broken answer
+	echo := func(format string) string {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			conn, _, err := http.NewResponseController(w).Hijack()
 			if assert.NoError(t, err) {
@@ -187,6 +194,57 @@ func TestWebhook_SendErrorHidesPath(t *testing.T) {
 	err := NewWebhook(WebhookParams{}).Send(ctx, host+"/secret", "text")
 	require.ErrorIs(t, err, context.Canceled, "the cause stays")
 	assert.NotContains(t, err.Error(), "secret")
+}
+
+func TestWebhook_SendErrorKeepsTheCause(t *testing.T) {
+	ts := httptest.NewTLSServer(http.NotFoundHandler())
+	defer ts.Close()
+
+	// a root with the name of the server's issuer and another key
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	issuer := ts.Certificate().Issuer
+	issuer.CommonName = ""
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(1), Subject: issuer, IsCA: true,
+		BasicConstraintsValid: true, NotAfter: time.Now().Add(time.Hour)}, &x509.Certificate{Subject: issuer}, &key.PublicKey, key)
+	require.NoError(t, err)
+	root, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	roots.AddCert(root)
+
+	send := func(ctx context.Context, t *testing.T, headers ...string) error {
+		t.Helper()
+		wh := NewWebhook(WebhookParams{Headers: headers})
+		wh.webhookClient = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}}
+		sendErr := wh.Send(ctx, ts.URL+"/secret", "text")
+		require.ErrorContains(t, sendErr, `Post "`+ts.URL+`": `)
+		assert.NotContains(t, sendErr.Error(), "secret")
+		return sendErr
+	}
+
+	t.Run("certificate", func(t *testing.T) {
+		sendErr := send(context.Background(), t)
+		var authErr x509.UnknownAuthorityError
+		require.ErrorAs(t, sendErr, &authErr)
+		assert.Contains(t, sendErr.Error(), `(possibly because of "`)
+	})
+	t.Run("header name", func(t *testing.T) {
+		assert.ErrorContains(t, send(context.Background(), t, "X Key:value"), `net/http: invalid header field name "X Key"`)
+	})
+	other := &url.Error{Op: "Get", URL: "https://example.org/secret", Err: &net.OpError{Op: "dial", Err: io.EOF}}
+	for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(want.Error()+" with a quoted reason", func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(context.Background())
+			cancel(fmt.Errorf("job %q: %w: %w", "name", want, other))
+			assert.ErrorIs(t, send(ctx, t), want)
+		})
+	}
+	t.Run("other reason of the caller", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(fmt.Errorf("stopped: %w", other))
+		assert.ErrorContains(t, send(ctx, t), "stopped: Get")
+	})
 }
 
 func TestWebhook_SendHeaderWithColons(t *testing.T) {

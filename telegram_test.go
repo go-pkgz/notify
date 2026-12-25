@@ -526,11 +526,12 @@ func TestTelegram_ErrorsHideTokenWithExtraCharacters(t *testing.T) {
 		w.Header().Set("Location", "http://["+r.URL.Path)
 		w.WriteHeader(http.StatusFound)
 	}))
-	defer ts.Close()
+	t.Cleanup(ts.Close)
 
 	for _, extra := range []string{" %s", "%s ", `"%s"`, "<%s>", "%s\u00a0", "%s # my bot", "%s#my bot", "%s ?x", "%s\n# x", "%s%%20 "} {
 		for _, api := range []string{"http://127.0.0.1:1", ts.URL} {
 			t.Run(fmt.Sprintf("%q %s", extra, api), func(t *testing.T) {
+				t.Parallel()
 				_, err := NewTelegram(TelegramParams{Token: fmt.Sprintf(extra, fixtureToken), APIURL: api})
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), "/bot")
@@ -579,6 +580,14 @@ func TestTelegram_TransportErrorKeepsTheCause(t *testing.T) {
 		assert.Contains(t, err.Error(), `Get "http://[::1%25none0]:1/bot<redacted>/getMe": dial tcp`)
 	})
 
+	t.Run("percent sign at the end of the token", func(t *testing.T) {
+		_, err := NewTelegram(TelegramParams{Token: fixtureToken + "%"})
+		var escErr neturl.EscapeError
+		require.ErrorAs(t, err, &escErr)
+		assert.Contains(t, err.Error(), `parse "https://api.telegram.org/bot<redacted>/getMe": invalid URL escape "%/g"`)
+		assert.NotContains(t, err.Error(), fixtureToken)
+	})
+
 	for _, tt := range []struct {
 		name string
 		want error
@@ -587,14 +596,14 @@ func TestTelegram_TransportErrorKeepsTheCause(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)
 			ts := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-				_, _ = io.Copy(io.Discard, r.Body)                                         // the server notices a closed connection only after the body is read
-				other := &neturl.Error{Op: "Get", URL: "https://example.org", Err: io.EOF} // of another request of the caller
+				_, _ = io.Copy(io.Discard, r.Body) // the server notices a closed connection only after the body is read
+				other := &neturl.Error{Op: "Get", URL: "https://example.org", Err: io.EOF}
 				cancel(fmt.Errorf("stopped at 50%%: %w: %w", tt.want, other))
 				<-r.Context().Done()
 			}))
 			defer ts.Close()
 			tb := &Telegram{TelegramParams: TelegramParams{Token: fixtureToken, apiPrefix: ts.URL + "/bot"}}
-			err := tb.Request(ctx, "sendMessage", []byte("{}"), &struct{}{}) // it is not retried, so its own error comes back
+			err := tb.Request(ctx, "sendMessage", []byte("{}"), &struct{}{})
 			require.ErrorIs(t, err, tt.want)
 			assert.NotContains(t, err.Error(), fixtureToken)
 		})
