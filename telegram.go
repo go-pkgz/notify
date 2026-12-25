@@ -744,7 +744,7 @@ func (t *Telegram) redactText(msg string) (string, bool) {
 	// substitution only catches encodings we thought of, and the upstream picks the encoding, so the
 	// result is checked once more against a decoded copy. If the token is still recoverable by any
 	// of those routes the text goes rather than the token stays
-	return msg, !tokenRecoverable(msg, token)
+	return msg, !t.tokenRecoverable(msg, token)
 }
 
 // tokenRecoverable reports whether token can still be read out of msg after undoing the encodings
@@ -753,7 +753,7 @@ func (t *Telegram) redactText(msg string) (string, bool) {
 // Fails closed: after a decode error, or after the cap runs out while the text is still changing,
 // absence was never established, and withholding is the only answer that cannot leak. One stray "%"
 // in whatever the upstream echoed is enough to reach that.
-func tokenRecoverable(msg, token string) bool {
+func (t *Telegram) tokenRecoverable(msg, token string) bool {
 	lowered := strings.ToLower(token)
 	seen := msg
 	for range 5 {
