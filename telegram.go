@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	neturl "net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -648,7 +649,7 @@ func (t *Telegram) Request(ctx context.Context, method string, b []byte, data an
 		}
 		if readErr != nil {
 			retry = readOnly
-			return fmt.Errorf("failed to decode json response: %w", readErr)
+			return fmt.Errorf("failed to decode json response: %w", t.redactToken(readErr))
 		}
 		return fmt.Errorf("failed to decode json response: %w", err)
 	})
@@ -662,64 +663,88 @@ func (t *Telegram) connectFailed(err error) bool {
 	return errors.As(err, &opErr) && opErr.Op == "dial"
 }
 
+// botTokenRe finds a bot token as Telegram issues it, "<bot id>:<secret>", in the configured value, which can
+// have a space, a quote or a comment next to it. None of its characters are escaped in the path of a URL.
+var botTokenRe = regexp.MustCompile(`\d+:[A-Za-z0-9_-]{8,}`)
+
 // redactToken removes the bot token from an error before it reaches a caller's log.
 //
-// Two routes, and the second only exists once APIURL can point somewhere the operator chose. The
-// token is part of every API URL, so a transport failure carries it in *url.Error's URL field. And
-// the upstream decides the text of an API error: something standing in for Telegram can echo the
-// request URI into its description, in whatever encoding it likes, so scrubbing the token itself is
-// what holds rather than matching a URL shape.
+// The token is part of every API URL, so it is in the URL field of a transport error. The server has a say in
+// the rest: the cause of a transport error can quote its answer, a redirect URL is the Location header as sent,
+// and an API error or a failed read of the body has its text in it. Something standing in for Telegram can echo
+// the request there in whatever encoding it likes, so these texts are scrubbed of the token itself, and withheld
+// if it may still be in them. See redactText.
+//
+// Returned unchanged are errors that quote nothing of the answer: network errors, errors wrapping
+// context.Canceled and an invalid escape in the configured token or URL.
 func (t *Telegram) redactToken(err error) error {
 	if err == nil || t.Token == "" {
 		return err
 	}
 
-	var urlErr *neturl.Error
-	if errors.As(err, &urlErr) && strings.Contains(urlErr.URL, t.Token) {
-		return &neturl.Error{
-			Op: urlErr.Op, URL: strings.ReplaceAll(urlErr.URL, t.Token, "<redacted>"), Err: urlErr.Err,
+	// not errors.As: one deeper in the cause is of another request of the caller
+	if urlErr, ok := err.(*neturl.Error); ok {
+		shown := strings.ReplaceAll(urlErr.URL, t.Token, "<redacted>")
+		if token := botTokenRe.FindString(t.Token); token != "" {
+			shown = strings.ReplaceAll(shown, token, "<redacted>")
 		}
+		if errors.Is(err, errTelegramRedirect) {
+			// the URL is the Location header as the server sent it, the token can be in it in another spelling
+			var ok bool
+			if shown, ok = t.redactText(shown); !ok {
+				shown = "<redacted>"
+			}
+		}
+		// the cause can quote the answer, as when its Location header or its status line is malformed
+		return &neturl.Error{Op: urlErr.Op, URL: shown, Err: t.redactToken(urlErr.Err)}
 	}
 
-	// the text scrub is for something that could actually be a bot token. Telegram issues them as
-	// "<bot id>:<secret>", and blanking a short arbitrary string out of a diagnostic corrupts more
-	// than it protects: a token of "404" would turn every "status code 404" into "status code
-	// <redacted>". The URL-field redaction above stays unconditional, since there the token is
-	// whatever the caller configured and the field is nothing else
-	if !looksLikeBotToken(t.Token) {
+	// these come from the local network stack or from the caller and quote nothing of the answer, and a percent
+	// sign in them, as in the zone of an IPv6 address, is not an escape
+	var opErr *net.OpError
+	if errors.As(err, &opErr) || errors.Is(err, context.Canceled) {
+		return err
+	}
+	// three characters of the request URL at most, and nothing was sent
+	if _, ok := err.(neturl.EscapeError); ok {
 		return err
 	}
 
-	msg := err.Error()
-	for _, form := range []string{t.Token, neturl.QueryEscape(t.Token), neturl.PathEscape(t.Token)} {
-		msg = strings.ReplaceAll(msg, form, "<redacted>")
+	msg, ok := t.redactText(err.Error())
+	if !ok {
+		msg = "unexpected telegram API error, text withheld: the bot token could not be ruled out of it"
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%s: %w", msg, context.DeadlineExceeded)
+		}
+		return errors.New(msg)
 	}
-
-	// substitution only catches encodings we thought of, and the upstream picks the encoding, so the
-	// result is checked once more against a decoded copy. If the token is still recoverable by any
-	// of those routes the text goes rather than the token stays
-	if tokenRecoverable(msg, t.Token) {
-		return errors.New("unexpected telegram API error, text withheld: the bot token could not be ruled out of it")
-	}
-
 	if msg == err.Error() {
 		return err
 	}
 	return errors.New(msg)
 }
 
-// looksLikeBotToken reports whether token has the shape Telegram issues, "<bot id>:<secret>". Used
-// to keep the text scrub off values that cannot be one, where it would damage diagnostics for
-// nothing
-func looksLikeBotToken(token string) bool {
-	id, secret, found := strings.Cut(token, ":")
-	if !found || len(secret) < 8 {
-		return false
+// redactText replaces the bot token in a text the upstream has a say in. It returns false if the token can still
+// be recovered from the result.
+func (t *Telegram) redactText(msg string) (string, bool) {
+	// the text scrub is for something that could actually be a bot token: blanking a short arbitrary
+	// string out of a diagnostic corrupts more than it protects, a token of "404" would turn every
+	// "status code 404" into "status code <redacted>". The URL-field redaction in redactToken stays
+	// unconditional, since there the token is whatever the caller configured and the field is nothing
+	// else
+	token := botTokenRe.FindString(t.Token)
+	if token == "" {
+		return msg, true
 	}
-	if _, err := strconv.ParseInt(id, 10, 64); err != nil {
-		return false
+
+	for _, form := range []string{token, neturl.QueryEscape(token)} {
+		msg = strings.ReplaceAll(msg, form, "<redacted>")
 	}
-	return true
+
+	// substitution only catches encodings we thought of, and the upstream picks the encoding, so the
+	// result is checked once more against a decoded copy. If the token is still recoverable by any
+	// of those routes the text goes rather than the token stays
+	return msg, !tokenRecoverable(msg, token)
 }
 
 // tokenRecoverable reports whether token can still be read out of msg after undoing the encodings

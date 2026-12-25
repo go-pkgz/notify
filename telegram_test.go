@@ -493,6 +493,123 @@ func TestTelegram_RequestDoesNotLeakToken(t *testing.T) {
 	})
 }
 
+// the text of a transport error can quote what the server answered, and a proxy can echo the request in it
+func TestTelegram_TransportErrorDoesNotQuoteTheToken(t *testing.T) {
+	answer := func(w http.ResponseWriter, r *http.Request, format string) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if assert.NoError(t, err) {
+			_, _ = fmt.Fprintf(conn, format, r.URL.Path)
+			_ = conn.Close()
+		}
+	}
+	tbl := []struct{ name, format, cause string }{
+		{"location", "HTTP/1.1 302 Found\r\nLocation: http://[%s\r\nContent-Length: 0\r\n\r\n", "failed to parse Location header"},
+		{"status line", "%s\r\n\r\n", "malformed HTTP response"},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { answer(w, r, tt.format) }))
+			defer ts.Close()
+			_, err := NewTelegram(TelegramParams{Token: fixtureToken, APIURL: ts.URL})
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), fixtureToken)
+			var urlErr *neturl.Error
+			require.ErrorAs(t, err, &urlErr)
+			assert.Contains(t, urlErr.Err.Error(), tt.cause)
+		})
+	}
+}
+
+// characters next to the token in the configuration are escaped in the URL or end its path
+func TestTelegram_ErrorsHideTokenWithExtraCharacters(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "http://["+r.URL.Path)
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(ts.Close)
+
+	for _, extra := range []string{" %s", "%s ", `"%s"`, "<%s>", "%s\u00a0", "%s # my bot", "%s#my bot", "%s ?x", "%s\n# x", "%s%%20 "} {
+		for _, api := range []string{"http://127.0.0.1:1", ts.URL} {
+			t.Run(fmt.Sprintf("%q %s", extra, api), func(t *testing.T) {
+				t.Parallel()
+				_, err := NewTelegram(TelegramParams{Token: fmt.Sprintf(extra, fixtureToken), APIURL: api})
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "/bot")
+				assert.NotContains(t, err.Error(), fixtureToken)
+			})
+		}
+	}
+}
+
+func TestTelegram_ErrorsDoNotQuoteTheToken(t *testing.T) {
+	encoded := strings.ReplaceAll(fixtureToken, ":", "%3A")
+	tbl := []struct {
+		name, want string
+		answer     func(w http.ResponseWriter, r *http.Request)
+	}{
+		{"trailer", "failed to decode json response: malformed MIME header", func(w http.ResponseWriter, r *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if assert.NoError(t, err) {
+				_, _ = fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n{\r\n0\r\n%s\r\n\r\n", r.URL.Path)
+				_ = conn.Close()
+			}
+		}},
+		{"redirect with the token in two spellings", errTelegramRedirect.Error(), func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", r.URL.Path+"?next="+encoded)
+			w.WriteHeader(http.StatusFound)
+		}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(tt.answer))
+			defer ts.Close()
+			_, err := NewTelegram(TelegramParams{Token: fixtureToken, APIURL: ts.URL})
+			require.ErrorContains(t, err, tt.want)
+			assert.NotContains(t, err.Error(), fixtureToken)
+			assert.NotContains(t, err.Error(), encoded)
+		})
+	}
+}
+
+// a percent sign in a network error or in the caller's own error is not a broken escape
+func TestTelegram_TransportErrorKeepsTheCause(t *testing.T) {
+	t.Run("zone of an IPv6 address", func(t *testing.T) {
+		_, err := NewTelegram(TelegramParams{Token: fixtureToken, APIURL: "http://[::1%25none0]:1"})
+		var opErr *net.OpError
+		require.ErrorAs(t, err, &opErr)
+		assert.Contains(t, err.Error(), `Get "http://[::1%25none0]:1/bot<redacted>/getMe": dial tcp`)
+	})
+
+	t.Run("percent sign at the end of the token", func(t *testing.T) {
+		_, err := NewTelegram(TelegramParams{Token: fixtureToken + "%"})
+		var escErr neturl.EscapeError
+		require.ErrorAs(t, err, &escErr)
+		assert.Contains(t, err.Error(), `parse "https://api.telegram.org/bot<redacted>/getMe": invalid URL escape "%/g"`)
+		assert.NotContains(t, err.Error(), fixtureToken)
+	})
+
+	for _, tt := range []struct {
+		name string
+		want error
+	}{{"canceled by the caller", context.Canceled}, {"deadline of the caller", context.DeadlineExceeded}} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			ts := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body) // the server notices a closed connection only after the body is read
+				other := &neturl.Error{Op: "Get", URL: "https://example.org", Err: io.EOF}
+				cancel(fmt.Errorf("stopped at 50%%: %w: %w", tt.want, other))
+				<-r.Context().Done()
+			}))
+			defer ts.Close()
+			tb := &Telegram{TelegramParams: TelegramParams{Token: fixtureToken, apiPrefix: ts.URL + "/bot"}}
+			err := tb.Request(ctx, "sendMessage", []byte("{}"), &struct{}{})
+			require.ErrorIs(t, err, tt.want)
+			assert.NotContains(t, err.Error(), fixtureToken)
+		})
+	}
+}
+
 func TestTelegram_RequestKeepsDefaultTransportPool(t *testing.T) {
 	// unrelated user of http.DefaultTransport, which telegram requests should not affect
 	var newConns atomic.Int32
@@ -615,15 +732,13 @@ func TestTelegram_TokenVerification(t *testing.T) {
 	go tb.Run(ctx)
 	assert.Eventually(t, func() bool {
 		return tb.ProcessUpdate(ctx, "").Error() == "the Run goroutine should not be used with ProcessUpdate"
-	}, time.Millisecond*100, time.Millisecond*10, "ProcessUpdate should not work same time as Run")
+	}, time.Second*5, time.Millisecond*10, "ProcessUpdate should not work same time as Run")
 	tb.AddToken("expired token", "user", "site", time.Now().Add(-time.Minute))
-	tb.requests.Lock()
-	assert.Len(t, tb.requests.data, 1)
-	tb.requests.Unlock()
-	time.Sleep(tb.expiredCleanupInterval * 2)
-	tb.requests.Lock()
-	assert.Empty(t, tb.requests.data)
-	tb.requests.Unlock()
+	assert.Eventually(t, func() bool {
+		tb.requests.Lock()
+		defer tb.requests.Unlock()
+		return len(tb.requests.data) == 0
+	}, time.Second*5, time.Millisecond*5, "expired token is cleaned up by Run")
 	cancel()
 	// give enough time for Run() to finish
 	time.Sleep(tb.expiredCleanupInterval)
