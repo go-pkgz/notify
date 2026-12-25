@@ -139,6 +139,56 @@ func TestWebhook_String(t *testing.T) {
 	assert.NotContains(t, str, "secret-token", "header values might contain secrets and should not be printed")
 }
 
+func TestWebhook_SendErrorHidesPath(t *testing.T) {
+	ts := httptest.NewServer(http.NotFoundHandler())
+	host := ts.URL
+	ts.Close() // a request to it fails, and the error of the http client names the URL
+
+	echo := func(format string) string { // a server that puts the address of the request into a broken answer
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if assert.NoError(t, err) {
+				_, _ = fmt.Fprintf(conn, format, r.RequestURI)
+				_ = conn.Close()
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+
+	tbl := []struct{ name, destination, shown string }{
+		{"location", echo("HTTP/1.1 302 Found\r\nLocation: http://[%s\r\nContent-Length: 0\r\n\r\n") + "/secret?token=secret",
+			`": failed to parse Location header`},
+		{"status line", echo("%s\r\n\r\n") + "/secret?token=secret", `malformed HTTP response`},
+		{"header line", echo("HTTP/1.1 200 OK\r\nbad line %s\r\n\r\n") + "/secret?token=secret", `malformed MIME header`},
+		{"header name", echo("HTTP/1.1 200 OK\r\n%s: b\r\n\r\n") + "/secret?token=secret", `malformed MIME header`},
+		{"password with a hash", "https://user:secret#word@example.com/hook", `parse "<redacted>": invalid port`},
+		{"path and query", host + "/services/T000/B000/secret?token=secret", `Post "` + host + `": `},
+		{"spelled in another way by the client", host + "/services/secret in path?token=secret in query", `Post "` + host + `": `},
+		{"user and password", strings.Replace(host, "://", "://secret:secret@", 1) + "/hook", `Post "` + host + `": `},
+		{"escaped slash in the user name", strings.Replace(host, "://", "://secret%2Fname:secret@", 1) + "/hook", `Post "` + host + `": `},
+		{"line break", host + "/services/secret\n", `parse "<redacted>": net/url: invalid control character in URL`},
+		{"password with a slash", "https://user:secret/word@example.com/hook", `parse "<redacted>": invalid port`},
+		{"no host", "http:/secret", `Post "<redacted>": `},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			err := NewWebhook(WebhookParams{}).Send(context.Background(), tt.destination, "text")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.shown)
+			assert.NotContains(t, err.Error(), "secret")
+			var urlErr *url.Error
+			assert.ErrorAs(t, err, &urlErr)
+		})
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := NewWebhook(WebhookParams{}).Send(ctx, host+"/secret", "text")
+	require.ErrorIs(t, err, context.Canceled, "the cause stays")
+	assert.NotContains(t, err.Error(), "secret")
+}
+
 func TestWebhook_SendHeaderWithColons(t *testing.T) {
 	wh := NewWebhook(WebhookParams{Headers: []string{
 		"Authorization:Bearer user:password",

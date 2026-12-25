@@ -26,7 +26,7 @@ func TestSend(t *testing.T) {
 	cancel()
 	require.EqualError(t,
 		Send(ctx, notifiers, "https://example.org/webhook", ""),
-		`webhook request failed: Post "https://example.org/webhook": context canceled`)
+		`webhook request failed: Post "https://example.org": context canceled`)
 }
 
 func TestInterface(t *testing.T) {

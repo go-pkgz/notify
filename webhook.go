@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/textproto"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -67,6 +69,7 @@ func webhookCheckRedirect(req *http.Request, via []*http.Request) error {
 
 // Send sends Webhook notification. Destination field is expected to have http:// or https:// schema.
 // The text is sent as the body of a POST request. A response status outside 2xx is returned as an error.
+// The error of a failed request names the scheme and the host of the destination only.
 // A 307 or 308 to the same host name, spelled the same, is followed up to 10 times with the same body and
 // Headers, on any port and from http to https, never from https to http; any other redirect is returned
 // as an error.
@@ -78,7 +81,7 @@ func (wh *Webhook) Send(ctx context.Context, destination, text string) error {
 	payload := bytes.NewBufferString(text)
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", destination, payload)
 	if err != nil {
-		return fmt.Errorf("unable to create webhook request: %w", err)
+		return fmt.Errorf("unable to create webhook request: %w", hideWebhookPath(destination, err))
 	}
 
 	for _, h := range wh.Headers {
@@ -91,7 +94,7 @@ func (wh *Webhook) Send(ctx context.Context, destination, text string) error {
 
 	resp, err := wh.webhookClient.Do(httpReq)
 	if err != nil {
-		return fmt.Errorf("webhook request failed: %w", err)
+		return fmt.Errorf("webhook request failed: %w", hideWebhookPath(destination, err))
 	}
 	defer func() {
 		// drain the remaining body to let the underlying connection be reused
@@ -112,6 +115,28 @@ func (wh *Webhook) Send(ctx context.Context, destination, text string) error {
 	}
 
 	return nil
+}
+
+// hideWebhookPath leaves only the scheme and the host of the URL in a request error. The path or the query of a
+// webhook often holds its key, and callers log the error.
+func hideWebhookPath(destination string, err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+	res := &url.Error{Op: urlErr.Op, URL: "<redacted>", Err: urlErr.Err}
+	if u, e := url.Parse(destination); e == nil && u.Host != "" {
+		res.URL = u.Scheme + "://" + u.Host
+	}
+	// what the cause repeats from the URL or from the answer is in quotes, and the answer can have the path in it
+	if text, _, quoted := strings.Cut(urlErr.Err.Error(), `"`); quoted {
+		res.Err = errors.New(strings.TrimRight(text, ": "))
+	}
+	// before Go 1.26.4 a malformed header line can be there without quotes
+	if _, ok := errors.AsType[textproto.ProtocolError](urlErr.Err); ok {
+		res.Err = errors.New("malformed MIME header")
+	}
+	return res
 }
 
 // Schema returns the scheme supported by this client, without the colon
