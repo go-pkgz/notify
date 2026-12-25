@@ -411,6 +411,25 @@ func TestTelegram_ProcessUpdateReplies(t *testing.T) {
 	}
 }
 
+func TestTelegram_ProcessUpdateIgnoresOtherMessages(t *testing.T) {
+	ts := mockTelegramServer(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s", r.URL)
+	})
+	defer ts.Close()
+	tb, err := NewTelegram(TelegramParams{Token: "xxxsupersecretxxx", ErrorMsg: "error", SuccessMsg: "ok", apiPrefix: ts.URL + "/"})
+	require.NoError(t, err)
+	tb.AddToken("token", "user", "site", time.Now().Add(time.Minute))
+
+	for _, message := range []string{
+		`{"chat":{"id":1,"type":"group"},"text":"/start token"}`,
+		`{"chat":{"id":1,"type":"private"},"text":"token"}`,
+	} {
+		require.NoError(t, tb.ProcessUpdate(context.Background(), `{"result":[{"update_id":1,"message":`+message+`}]}`))
+		_, _, err = tb.CheckToken("token", "user")
+		require.EqualError(t, err, "request is not verified yet", message)
+	}
+}
+
 const sendMessageResp = `{
   "ok": true,
   "result": {
