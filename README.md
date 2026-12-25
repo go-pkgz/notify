@@ -61,7 +61,21 @@ A runnable version of the same flow, sending to a local test server instead of a
 
 `mailto:` [scheme](https://datatracker.ietf.org/doc/html/rfc6068) is supported. The `subject`, `from` and `unsubscribeLink` query parameters are used; `unsubscribeLink` adds one-click `List-Unsubscribe` headers. Other parameters, such as `cc` and `body`, are ignored. The `from` parameter is required: without it, `Send` returns an error and sends nothing.
 
-**Note:** Query parameter values must be URL-encoded. In particular, email addresses containing `+` (e.g. `noreply+tag@example.com`) must use `%2B`, otherwise `+` is interpreted as a space. Use `url.QueryEscape` for all parameter values. Percent-encoded recipients before `?` are decoded, as RFC 6068 has it, so `a%2Btag@example.org` and `a+tag@example.org` reach the same address. A recipient that does not decode to one plain address, such as one with an encoded comma or an encoded quoted local part, is an error, and one that is not valid percent-encoding, such as `user%host@example.org`, is used as written.
+`Mailto` makes such a destination from its parts and escapes them, so a program that has the recipient and the subject at hand has nothing to encode:
+
+```go
+destination, err := notify.Mailto{
+	To:      []string{"John Wayne <john+news@example.org>"}, // each entry is one address, with or without a name
+	From:    "Notifier <notify+news@example.org>",
+	Subject: "50% off & more",
+}.Destination()
+if err != nil {
+	return err // To or From is empty, a recipient is not one plain address, or its name has "?", "#" or a control character
+}
+err = notify.Send(ctx, notifiers, destination, "Hello, World!")
+```
+
+A destination written by hand, in a configuration file for example, needs its query parameter values URL-encoded. In particular, a `+` in an email address (e.g. `noreply+tag@example.com`) has to be `%2B`, otherwise it is read as a space. Percent-encoded recipients before `?` are decoded, as RFC 6068 has it, so `a%2Btag@example.org` and `a+tag@example.org` reach the same address. A recipient that does not decode to one plain address, such as one with an encoded comma or an encoded quoted local part, is an error, and one that is not valid percent-encoding, such as `user%host@example.org`, is used as written.
 
 Examples:
 

@@ -206,3 +206,61 @@ func TestEmail_ParseDestinationDecodesRecipients(t *testing.T) {
 		})
 	}
 }
+
+func TestMailto_Destination(t *testing.T) {
+	e := NewEmail(SMTPParams{Host: "127.0.0.1"})
+	sent := func(to ...string) Mailto {
+		return Mailto{To: to, From: `"Me & Co" <me+notify@example.org>`, Subject: "50% off? #1 & more+",
+			UnsubscribeLink: "https://example.org/unsubscribe?site=a&tkn=b+c"}
+	}
+
+	for name, tt := range map[string]struct{ to, want []string }{
+		"plain":                 {[]string{"a@example.org"}, []string{"a@example.org"}},
+		"several":               {[]string{"a@example.org", "B <b@example.org>"}, []string{"a@example.org", `"B" <b@example.org>`}},
+		"plus":                  {[]string{"a+tag@example.org"}, []string{"a+tag@example.org"}},
+		"percent":               {[]string{"a%2Btag@example.org"}, []string{"a%2Btag@example.org"}},
+		"question mark":         {[]string{"a?from=x@example.org"}, []string{"a?from=x@example.org"}},
+		"number sign":           {[]string{"a#b@example.org"}, []string{"a#b@example.org"}},
+		"leading slash":         {[]string{"/a@example.org"}, []string{"/a@example.org"}},
+		"address literal":       {[]string{"a@[192.0.2.1]"}, []string{"a@[192.0.2.1]"}},
+		"non-ASCII address":     {[]string{"читатель@example.org"}, []string{"читатель@example.org"}},
+		"spaces around":         {[]string{" a@example.org "}, []string{"a@example.org"}},
+		"name with quotes":      {[]string{`"A \"B\", C\\D" <a@example.org>`}, []string{`"A \"B\", C\\D" <a@example.org>`}},
+		"name with percent":     {[]string{"100%25 <a%b@example.org>"}, []string{`"100%25" <a%b@example.org>`}},
+		"non-ASCII name":        {[]string{"Имя <a@example.org>"}, []string{"=?utf-8?q?=D0=98=D0=BC=D1=8F?= <a@example.org>"}},
+		"non-ASCII name, coded": {[]string{"=?utf-8?q?=D0=98=D0=BC=D1=8F?= <a@example.org>"}, []string{"=?utf-8?q?=D0=98=D0=BC=D1=8F?= <a@example.org>"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := sent(tt.to...)
+			destination, err := m.Destination()
+			require.NoError(t, err)
+			params, err := e.parseDestination(destination)
+			require.NoError(t, err, destination)
+			assert.Equal(t, tt.want, params.To, destination)
+			assert.Equal(t, m.From, params.From)
+			assert.Equal(t, m.Subject, params.Subject)
+			assert.Equal(t, m.UnsubscribeLink, params.UnsubscribeLink)
+		})
+	}
+
+	for _, to := range []string{
+		"", "a", "a@example.org,b@example.org", "a@example.org, B <b@example.org>",
+		`"a b"@example.org`, `"a,b"@example.org`, `"\"a\""@example.org`,
+		"Who? <a@example.org>", "No #1 <a@example.org>", "=?utf-8?q?a=0D=0Ab?= <a@example.org>",
+		"=?utf-8?q?=FF?= <a@example.org>", `"Отдел\\Имя" <a@example.org>`,
+	} {
+		t.Run("refused "+to, func(t *testing.T) {
+			_, err := sent("ok@example.org", to).Destination()
+			require.ErrorContains(t, err, fmt.Sprintf("recipient %q", to))
+		})
+	}
+
+	_, err := Mailto{From: "me@example.org"}.Destination()
+	require.EqualError(t, err, "no recipients")
+	_, err = Mailto{To: []string{"a@example.org"}, From: " "}.Destination()
+	require.EqualError(t, err, "no sender")
+
+	destination, err := Mailto{To: []string{"a+b@example.org"}, From: "me+b@example.org", Subject: "a b"}.Destination()
+	require.NoError(t, err)
+	assert.Equal(t, "mailto:a+b@example.org?from=me%2Bb%40example.org&subject=a+b", destination)
+}
