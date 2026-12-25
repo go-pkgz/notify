@@ -185,11 +185,11 @@ Normal flow is following:
 3. user clicks on the link `https://t.me/<BOT_USERNAME>/?start=<TOKEN>`
 4. you call `CheckToken` to verify that the user clicked the link, and if so you will receive user's UserID
 
-Alternative flow is the same, but instead of running the `Run` goroutine, you set up process update flow separately (to use with [auth](https://github.com/go-pkgz/auth/blob/master/provider/telegram.go) as well, for example) and run `ProcessUpdate` when update is received. Example of such a setup can be seen [in Remark42](https://github.com/umputun/remark42/blob/c027dcd/backend/app/providers/telegram.go).
+Alternative flow is the same, but instead of running the `Run` goroutine, you set up process update flow separately (to use with [auth](https://github.com/go-pkgz/auth/blob/master/provider/telegram.go) as well, for example) and run `ProcessUpdate` with the answer of `getUpdates` when it is received. Example of such a setup can be seen [in Remark42](https://github.com/umputun/remark42/blob/c027dcd/backend/app/providers/telegram.go).
 
 ### Slack
 
-`slack:` scheme akin to `mailto:` is supported. The `title`, `titleLink` and `attachmentText` query parameters add a [text attachment](https://api.slack.com/reference/messaging/attachments) when `title` or `attachmentText` is set; `titleLink` makes the title a link. A destination that is a Slack ID, an upper-case `C`, `G`, `D`, `U` or `W` followed by upper-case letters and digits, is used as it is; anything else is a channel name, looked up with `conversations.list` on every `Send`. The lookup needs the `channels:read` scope and finds public channels only. Examples:
+`slack:` scheme akin to `mailto:` is supported. The `title`, `titleLink` and `attachmentText` query parameters add a [text attachment](https://docs.slack.dev/legacy/legacy-messaging/legacy-secondary-message-attachments/) when `title` or `attachmentText` is set; `titleLink` makes the title a link. A destination that is a Slack ID, an upper-case `C`, `G`, `D`, `U` or `W` followed by upper-case letters and digits, is used as it is; anything else is a channel name, looked up with `conversations.list` on every `Send`. The lookup needs the `channels:read` scope and finds public channels only. Examples:
 
 - `slack:channel`
 - `slack:channelID`

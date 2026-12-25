@@ -137,8 +137,9 @@ func (t *Telegram) Run(ctx context.Context) {
 	}
 }
 
-// ProcessUpdate is alternative to Run, it processes provided plain text update from Telegram
-// so that caller could get updates and send it not only there but to multiple sources
+// ProcessUpdate is alternative to Run, it processes the provided answer of getUpdates, {"result":[...]}, as plain text
+// so that caller could get updates and send it not only there but to multiple sources.
+// A single Update object, as a webhook receives it, is ignored without an error.
 func (t *Telegram) ProcessUpdate(ctx context.Context, textUpdate string) error {
 	// read lock is held for the whole call, so Run can't start in the middle of it,
 	// while parallel ProcessUpdate calls are still allowed

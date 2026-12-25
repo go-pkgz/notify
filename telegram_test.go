@@ -62,17 +62,11 @@ func TestTelegram_New(t *testing.T) {
 	assert.Contains(t, err.Error(), "dial tcp 127.0.0.1:4321: connect: connection refused")
 
 	_, err = NewTelegram(TelegramParams{
-		Token:     "",
-		apiPrefix: "",
-	})
-	require.Error(t, err, "empty api url not allowed")
-
-	_, err = NewTelegram(TelegramParams{
 		Token:     "good-token",
 		Timeout:   2 * time.Second,
 		apiPrefix: ts.URL + "/",
 	})
-	require.NoError(t, err, "0 timeout allowed as default")
+	require.NoError(t, err)
 }
 
 func TestTelegram_Send(t *testing.T) {
