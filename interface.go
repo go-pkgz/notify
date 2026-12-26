@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 )
 
@@ -53,4 +54,16 @@ func schemeMatches(scheme, schema string) bool {
 		return true
 	}
 	return strings.EqualFold(scheme, strings.TrimSuffix(strings.TrimSuffix(schema, "://"), ":"))
+}
+
+// destinationURL parses the destination of a notifier with the given schema
+func destinationURL(destination, schema string) (*url.URL, error) {
+	u, err := url.Parse(destination)
+	if err != nil {
+		return nil, err
+	}
+	if u.Scheme != schema {
+		return nil, fmt.Errorf("unsupported scheme %s, should be %s", u.Scheme, schema)
+	}
+	return u, nil
 }

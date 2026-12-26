@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	mailer "github.com/go-pkgz/email"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -50,6 +52,84 @@ func TestEmailNew(t *testing.T) {
 func TestEmailDefaultHELOHost(t *testing.T) {
 	email := NewEmail(SMTPParams{Host: "test@host"})
 	assert.Contains(t, email.sender.String(), `helo:"localhost"`, "greeting hostname is unchanged without HELOHost set")
+}
+
+func TestEmailNew_SenderOptions(t *testing.T) {
+	tbl := []struct {
+		name   string
+		params SMTPParams
+		want   []mailer.Option
+	}{
+		{"nothing set, defaults of the email package", SMTPParams{}, nil},
+		{"port", SMTPParams{Port: 587}, []mailer.Option{mailer.Port(587)}},
+		{"tls", SMTPParams{TLS: true}, []mailer.Option{mailer.TLS(true)}},
+		{"starttls", SMTPParams{StartTLS: true}, []mailer.Option{mailer.STARTTLS(true)}},
+		{"skip verify", SMTPParams{InsecureSkipVerify: true}, []mailer.Option{mailer.InsecureSkipVerify(true)}},
+		{"helo", SMTPParams{HELOHost: "helo.example.org"}, []mailer.Option{mailer.HELOHost("helo.example.org")}},
+		{"content type", SMTPParams{ContentType: "text/html"}, []mailer.Option{mailer.ContentType("text/html")}},
+		{"charset", SMTPParams{Charset: "koi8-r"}, []mailer.Option{mailer.Charset("koi8-r")}},
+		{"timeout", SMTPParams{TimeOut: time.Second}, []mailer.Option{mailer.TimeOut(time.Second)}},
+		{"auth", SMTPParams{Username: "user", Password: "password"}, []mailer.Option{mailer.Auth("user", "password")}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.params.Host = "smtp.example.org"
+			assert.Equal(t, mailer.NewSender("smtp.example.org", tt.want...).String(), NewEmail(tt.params).sender.String())
+		})
+	}
+}
+
+func TestEmailNew_Auth(t *testing.T) {
+	tbl := []struct {
+		name   string
+		params SMTPParams
+		want   []string // commands after EHLO, credentials in base64
+	}{
+		{"plain by default", SMTPParams{Username: "user", Password: "password"}, []string{"AUTH PLAIN AHVzZXIAcGFzc3dvcmQ="}},
+		{"login", SMTPParams{Username: "user", Password: "password", LoginAuth: true}, []string{"AUTH LOGIN dXNlcg==", "cGFzc3dvcmQ="}},
+		{"no user name, no auth", SMTPParams{Password: "password"}, []string{"MAIL FROM:<from@example.org>"}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			defer ln.Close()
+			commands := make(chan string, len(tt.want))
+			go func() {
+				defer close(commands)
+				conn, e := ln.Accept()
+				if e != nil {
+					return
+				}
+				defer conn.Close()
+				in := bufio.NewScanner(conn)
+				_, _ = io.WriteString(conn, "220 ready\r\n")
+				in.Scan() // EHLO
+				_, _ = io.WriteString(conn, "250-hello\r\n250 AUTH PLAIN LOGIN\r\n")
+				for i := range tt.want {
+					if i > 0 {
+						_, _ = io.WriteString(conn, "334 UGFzc3dvcmQ6\r\n") // asks for the password
+					}
+					in.Scan()
+					commands <- in.Text()
+				}
+			}()
+
+			host, portStr, err := net.SplitHostPort(ln.Addr().String())
+			require.NoError(t, err)
+			tt.params.Host = host
+			tt.params.Port, err = strconv.Atoi(portStr)
+			require.NoError(t, err)
+			err = NewEmail(tt.params).Send(context.Background(), "mailto:to@example.org?from=from@example.org", "text")
+			require.Error(t, err, "server hangs up after the last command")
+			require.NoError(t, ln.Close()) // ends Accept if Send never connected
+			var got []string
+			for cmd := range commands {
+				got = append(got, cmd)
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }
 
 func TestEmailSendClientError(t *testing.T) {
@@ -172,6 +252,13 @@ func TestEmail_ParseDestinationRequiresFrom(t *testing.T) {
 	params, err := e.parseDestination(`mailto:a@example.org?from="Notifier"<notify@example.org>`)
 	require.NoError(t, err)
 	assert.Equal(t, `"Notifier"<notify@example.org>`, params.From)
+}
+
+func TestEmail_ParseDestinationRepeatedSubject(t *testing.T) {
+	e := NewEmail(SMTPParams{Host: "127.0.0.1"})
+	params, err := e.parseDestination("mailto:a@example.org?from=n@example.org&subject=first&subject=second")
+	require.NoError(t, err)
+	assert.Equal(t, "first", params.Subject)
 }
 
 func TestEmail_ParseDestinationDecodesRecipients(t *testing.T) {
