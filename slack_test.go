@@ -49,6 +49,15 @@ func TestSlack_Send(t *testing.T) {
 	assert.Contains(t, err.Error(), "slack server error", "send on broken client")
 }
 
+func TestSlack_ParseDestinationRepeatedTitle(t *testing.T) {
+	ts := newMockSlackServer()
+	defer ts.Close()
+
+	_, attachment, err := ts.newClient().parseDestination(context.Background(), "slack:C12345678?title=first&title=second")
+	require.NoError(t, err)
+	assert.Equal(t, "first", attachment.Title)
+}
+
 func TestSlackSendClientError(t *testing.T) {
 	ts := newMockSlackServer()
 	defer ts.Close()

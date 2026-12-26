@@ -38,50 +38,29 @@ type Email struct {
 
 // NewEmail makes new Email object
 func NewEmail(smtpParams SMTPParams) *Email {
-	var opts []email.Option
-
-	if smtpParams.Username != "" {
-		opts = append(opts, email.Auth(smtpParams.Username, smtpParams.Password))
+	opts := []email.Option{ // a zero value of these keeps the default of the email package
+		email.Auth(smtpParams.Username, smtpParams.Password),
+		email.ContentType(smtpParams.ContentType),
+		email.HELOHost(smtpParams.HELOHost),
+		email.TLS(smtpParams.TLS),
+		email.STARTTLS(smtpParams.StartTLS),
+		email.InsecureSkipVerify(smtpParams.InsecureSkipVerify),
 	}
-
-	if smtpParams.ContentType != "" {
-		opts = append(opts, email.ContentType(smtpParams.ContentType))
-	}
-
+	// the zero values of these would replace the defaults
 	if smtpParams.Charset != "" {
 		opts = append(opts, email.Charset(smtpParams.Charset))
 	}
-
+	if smtpParams.Port != 0 {
+		opts = append(opts, email.Port(smtpParams.Port))
+	}
+	if smtpParams.TimeOut != 0 {
+		opts = append(opts, email.TimeOut(smtpParams.TimeOut))
+	}
 	if smtpParams.LoginAuth {
 		opts = append(opts, email.LoginAuth())
 	}
 
-	if smtpParams.Port != 0 {
-		opts = append(opts, email.Port(smtpParams.Port))
-	}
-
-	if smtpParams.HELOHost != "" {
-		opts = append(opts, email.HELOHost(smtpParams.HELOHost))
-	}
-
-	if smtpParams.TimeOut != 0 {
-		opts = append(opts, email.TimeOut(smtpParams.TimeOut))
-	}
-
-	if smtpParams.TLS {
-		opts = append(opts, email.TLS(true))
-	}
-
-	if smtpParams.StartTLS {
-		opts = append(opts, email.STARTTLS(true))
-	}
-
-	if smtpParams.InsecureSkipVerify {
-		opts = append(opts, email.InsecureSkipVerify(true))
-	}
-
 	sender := email.NewSender(smtpParams.Host, opts...)
-
 	return &Email{sender: sender, SMTPParams: smtpParams}
 }
 
@@ -151,6 +130,11 @@ func (m Mailto) Destination() (string, error) {
 	return "mailto:" + strings.Join(recipients, ",") + "?" + query.Encode(), nil
 }
 
+var (
+	mailtoAddressEscaper = strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23", "/", "%2F")
+	mailtoNameEscaper    = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+)
+
 // recipient writes one entry of To the way parseDestination reads it: the address is percent-decoded there
 // and the display name is not
 func (m Mailto) recipient(to string) (string, error) {
@@ -158,7 +142,7 @@ func (m Mailto) recipient(to string) (string, error) {
 	if err != nil || !isPlainAddress(addr.Address) {
 		return "", fmt.Errorf("recipient %q is not one plain address", to)
 	}
-	address := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23", "/", "%2F").Replace(addr.Address)
+	address := mailtoAddressEscaper.Replace(addr.Address)
 	if addr.Name == "" {
 		return address, nil
 	}
@@ -167,7 +151,7 @@ func (m Mailto) recipient(to string) (string, error) {
 		strings.ContainsFunc(addr.Name, func(r rune) bool { return r == '?' || r == '#' || unicode.IsControl(r) }) {
 		return "", fmt.Errorf("display name of recipient %q can't be put into a destination", to)
 	}
-	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(addr.Name) + `" <` + address + ">", nil
+	return `"` + mailtoNameEscaper.Replace(addr.Name) + `" <` + address + ">", nil
 }
 
 // isPlainAddress reports whether address reads as itself, which a list and an address that needs a quoted
@@ -203,13 +187,9 @@ func (e *Email) String() string {
 
 // parses "mailto:" URL and returns email parameters
 func (e *Email) parseDestination(destination string) (email.Params, error) {
-	// parse URL
-	u, err := url.Parse(destination)
+	u, err := destinationURL(destination, e.Schema())
 	if err != nil {
 		return email.Params{}, err
-	}
-	if u.Scheme != "mailto" {
-		return email.Params{}, fmt.Errorf("unsupported scheme %s, should be mailto", u.Scheme)
 	}
 
 	// parse destination address(es)
@@ -230,7 +210,8 @@ func (e *Email) parseDestination(destination string) (email.Params, error) {
 		destinations = append(destinations, stringAddr)
 	}
 
-	from := u.Query().Get("from")
+	q := u.Query()
+	from := q.Get("from")
 	if strings.TrimSpace(from) == "" {
 		return email.Params{}, errors.New(`"from" query parameter is required`)
 	}
@@ -238,8 +219,8 @@ func (e *Email) parseDestination(destination string) (email.Params, error) {
 	return email.Params{
 		From:            from,
 		To:              destinations,
-		Subject:         u.Query().Get("subject"),
-		UnsubscribeLink: u.Query().Get("unsubscribeLink"),
+		Subject:         q.Get("subject"),
+		UnsubscribeLink: q.Get("unsubscribeLink"),
 	}, nil
 }
 

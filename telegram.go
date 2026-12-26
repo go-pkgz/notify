@@ -262,13 +262,9 @@ func (t *Telegram) String() string {
 // parses "telegram:" in a manner "mailto:" URL is parsed url and returns chatID and parseMode.
 // if chatID is channel name and not a numerical ID, `@` will be	added to it
 func (t *Telegram) parseDestination(destination string) (chatID, parseMode string, err error) {
-	// parse URL
-	u, err := neturl.Parse(destination)
+	u, err := destinationURL(destination, t.Schema())
 	if err != nil {
 		return "", "", err
-	}
-	if u.Scheme != "telegram" {
-		return "", "", fmt.Errorf("unsupported scheme %s, should be telegram", u.Scheme)
 	}
 
 	chatID = u.Opaque

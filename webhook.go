@@ -88,11 +88,11 @@ func (wh *Webhook) Send(ctx context.Context, destination, text string) error {
 	}
 
 	for _, h := range wh.Headers {
-		elems := strings.SplitN(h, ":", 2)
-		if len(elems) != 2 {
+		name, value, ok := strings.Cut(h, ":")
+		if !ok {
 			continue
 		}
-		httpReq.Header.Set(strings.TrimSpace(elems[0]), strings.TrimSpace(elems[1]))
+		httpReq.Header.Set(strings.TrimSpace(name), strings.TrimSpace(value))
 	}
 
 	resp, err := wh.webhookClient.Do(httpReq)
