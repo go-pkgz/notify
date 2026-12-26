@@ -171,7 +171,7 @@ Text over 4096 characters after entity parsing is rejected by Telegram; split it
 
 #### HTML Formatting
 
-parseMode `HTML` supports [limited set of tags](https://core.telegram.org/bots/api#html-style), so the package provides the `TelegramSupportedHTML` function, which strips all unsupported tags and replaces `h1-h3` with `<b>` and `h4-h6` with `<i><b>` to preserve formatting. The end of a paragraph or a list item and a line break become a newline, unless the HTML already has one there, and trailing newlines are removed.
+parseMode `HTML` supports [limited set of tags](https://core.telegram.org/bots/api#html-style), so the package provides the `TelegramSupportedHTML` function, which strips all unsupported tags and replaces `h1-h3` with `<b>`, `h4-h6` with `<i><b>` and `<span class="tg-spoiler">` with `<tg-spoiler>` to preserve formatting. The end of a paragraph or a list item and a line break become a newline, unless the HTML already has one there, and trailing newlines are removed.
 
 If you want to post text into HTML tag like `<a>text</a>`, you can use `EscapeTelegramText` method to escape it (by replacing symbols `&`, `<`, `>` with `&amp;`, `&lt;`, `&gt;`).
 
@@ -185,11 +185,11 @@ Normal flow is following:
 3. user clicks on the link `https://t.me/<BOT_USERNAME>/?start=<TOKEN>`
 4. you call `CheckToken` to verify that the user clicked the link, and if so you will receive user's UserID
 
-Alternative flow is the same, but instead of running the `Run` goroutine, you set up process update flow separately (to use with [auth](https://github.com/go-pkgz/auth/blob/master/provider/telegram.go) as well, for example) and run `ProcessUpdate` when update is received. Example of such a setup can be seen [in Remark42](https://github.com/umputun/remark42/blob/c027dcd/backend/app/providers/telegram.go).
+Alternative flow is the same, but instead of running the `Run` goroutine, you set up process update flow separately (to use with [auth](https://github.com/go-pkgz/auth/blob/master/provider/telegram.go) as well, for example) and run `ProcessUpdate` with the answer of `getUpdates` when it is received. Example of such a setup can be seen [in Remark42](https://github.com/umputun/remark42/blob/c027dcd/backend/app/providers/telegram.go).
 
 ### Slack
 
-`slack:` scheme akin to `mailto:` is supported. The `title`, `titleLink` and `attachmentText` query parameters add a [text attachment](https://api.slack.com/reference/messaging/attachments) when `title` or `attachmentText` is set; `titleLink` makes the title a link. A destination that is a Slack ID, an upper-case `C`, `G`, `D`, `U` or `W` followed by upper-case letters and digits, is used as it is; anything else is a channel name, looked up with `conversations.list` on every `Send`. The lookup needs the `channels:read` scope and finds public channels only. Examples:
+`slack:` scheme akin to `mailto:` is supported. The `title`, `titleLink` and `attachmentText` query parameters add a [text attachment](https://docs.slack.dev/legacy/legacy-messaging/legacy-secondary-message-attachments/) when `title` or `attachmentText` is set; `titleLink` makes the title a link. A destination that is a Slack ID, an upper-case `C`, `G`, `D`, `U` or `W` followed by upper-case letters and digits, is used as it is; anything else is a channel name, looked up with `conversations.list` on every `Send`. The lookup needs the `channels:read` scope and finds public channels only. Examples:
 
 - `slack:channel`
 - `slack:channelID`
