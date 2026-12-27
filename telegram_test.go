@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -336,6 +337,40 @@ func TestTelegram_ErrorsDoNotQuoteTheToken(t *testing.T) {
 			assert.NotContains(t, err.Error(), encoded)
 		})
 	}
+}
+
+// the decoder quotes a value it can't convert, and a proxy can echo the request in it
+func TestTelegram_DecodeErrorDoesNotQuoteTheToken(t *testing.T) {
+	for _, openBody := range []bool{false, true} {
+		t.Run(fmt.Sprintf("open body %v", openBody), func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": r.URL.Path})
+				w.(http.Flusher).Flush()
+				if openBody {
+					<-r.Context().Done()
+				}
+			}))
+			t.Cleanup(ts.Close)
+			tb := &Telegram{TelegramParams: TelegramParams{Token: fixtureToken, Timeout: 5 * time.Second, apiPrefix: ts.URL + "/bot"}}
+			var res struct {
+				Result json.Number `json:"result"`
+			}
+			err := tb.Request(t.Context(), "getChatMemberCount", nil, &res)
+			require.ErrorContains(t, err, "failed to decode json response: json: ")
+			assert.Contains(t, err.Error(), "/bot<redacted>/getChatMemberCount")
+			assert.NotContains(t, err.Error(), fixtureToken)
+		})
+	}
+
+	t.Run("syntax error keeps its type", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"ok":xx}`))
+		}))
+		defer ts.Close()
+		tb := &Telegram{TelegramParams: TelegramParams{Token: fixtureToken, apiPrefix: ts.URL + "/bot"}}
+		var syntaxErr *json.SyntaxError
+		require.ErrorAs(t, tb.Request(t.Context(), "getUpdates", nil, &struct{}{}), &syntaxErr)
+	})
 }
 
 // a percent sign in a network error or in the caller's own error is not a broken escape
