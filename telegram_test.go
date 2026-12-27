@@ -839,6 +839,30 @@ func TestTelegram_RequestMethod(t *testing.T) {
 	}
 }
 
+func TestTelegram_RequestCompleteAnswerInOpenBody(t *testing.T) {
+	ts := mockTelegramServer(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done() // the body doesn't end until the client leaves
+	})
+	t.Cleanup(ts.Close) // after the context of the test ends, which frees the handler
+	tb, err := NewTelegram(TelegramParams{Token: "good-token", Timeout: time.Minute, apiPrefix: ts.URL + "/"})
+	require.NoError(t, err)
+
+	var res struct {
+		OK bool `json:"ok"`
+	}
+	done := make(chan error, 1)
+	go func() { done <- tb.Request(t.Context(), "getUpdates", nil, &res) }()
+	select {
+	case err = <-done:
+		require.NoError(t, err)
+		assert.True(t, res.OK)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request waits for the end of the body")
+	}
+}
+
 func TestTelegram_SendMessageNotRepeatedOnLostAnswer(t *testing.T) {
 	var sends atomic.Int32
 	ts := mockTelegramServer(func(w http.ResponseWriter, r *http.Request) {
