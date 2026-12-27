@@ -317,7 +317,6 @@ func TestWebhook_SendRedirects(t *testing.T) {
 			mu.Unlock()
 			return
 		}
-		// /hop?code=<code>&n=<n>&to=<target> redirects with code to target, after n hops to itself
 		q := r.URL.Query()
 		code, _ := strconv.Atoi(q.Get("code"))
 		if n, _ := strconv.Atoi(q.Get("n")); n > 0 {
@@ -331,11 +330,10 @@ func TestWebhook_SendRedirects(t *testing.T) {
 	defer plain.Close()
 	secure := httptest.NewTLSServer(http.HandlerFunc(handler))
 	defer secure.Close()
-	// the same server under another host name: localhost and 127.0.0.1 are different hosts to the client
 	otherHost := strings.Replace(plain.URL, "127.0.0.1", "localhost", 1)
 
 	wh := NewWebhook(WebhookParams{Headers: []string{"Authorization: Bearer secret"}})
-	// trust the TLS test server, keep the client as NewWebhook made it otherwise
+	// replacing the whole client would bypass the redirect policy under test
 	wh.webhookClient.(*http.Client).Transport = secure.Client().Transport
 
 	redirect := func(base string, code, extraHops int, target string) string {
@@ -345,7 +343,7 @@ func TestWebhook_SendRedirects(t *testing.T) {
 		name, destination string
 		followed          bool
 		code              int
-		requests          int32 // requests the servers receive, checked when set
+		requests          int32
 	}{
 		{name: "307 on the same host", destination: redirect(plain.URL, 307, 0, "/landed"), followed: true},
 		{name: "308 on the same host", destination: redirect(plain.URL, 308, 0, "/landed"), followed: true},

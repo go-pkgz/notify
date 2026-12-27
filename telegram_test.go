@@ -634,12 +634,10 @@ func TestTelegram_DoesNotFollowRedirects(t *testing.T) {
 	assert.NotContains(t, err.Error(), token, "the refusal itself leaked the token")
 }
 
-// TestTelegram_RequestRetries covers which failures a call is tried again after: a reply that will not
-// change, 4xx or a body that is not JSON, is final, and a method that is not read-only, sendMessage or
-// any other, is not sent again once the request may have reached the API, or the chat gets it twice.
+// retrying a send after a lost reply can deliver the message twice
 func TestTelegram_RequestRetries(t *testing.T) {
 	var attempts atomic.Int32
-	var reply atomic.Pointer[string] // what the API does with every call after getMe
+	var reply atomic.Pointer[string]
 	initial := "ok"
 	reply.Store(&initial)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -650,26 +648,26 @@ func TestTelegram_RequestRetries(t *testing.T) {
 		attempts.Add(1)
 		_, _ = io.Copy(io.Discard, r.Body)
 		switch v := *reply.Load(); v {
-		case "hang up": // the request is taken, the connection closes without an answer
+		case "hang up":
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err == nil {
 				_ = conn.Close()
 			}
-		case "slow": // the request is taken, the answer comes after the client gave up
+		case "slow":
 			select {
 			case <-r.Context().Done():
 			case <-time.After(5 * time.Second):
 			}
 		case "not json":
 			_, _ = w.Write([]byte("not json"))
-		case "truncated json": // a complete answer whose JSON is cut short
+		case "truncated json":
 			_, _ = w.Write([]byte(`{"ok":true,"result":`))
-		case "cut body": // the answer starts, the connection closes in the middle of it
+		case "cut body":
 			w.Header().Set("Content-Length", "100")
 			_, _ = w.Write([]byte(`{"ok":true,"result":`))
 			w.(http.Flusher).Flush()
 			panic(http.ErrAbortHandler)
-		case "cut after the answer": // the whole answer arrives, the connection closes before the body ends
+		case "cut after the answer":
 			w.Header().Set("Content-Length", "100")
 			_, _ = w.Write([]byte(`{"ok":true,"result":[]}`))
 			w.(http.Flusher).Flush()
@@ -688,7 +686,7 @@ func TestTelegram_RequestRetries(t *testing.T) {
 
 	tbl := []struct {
 		reply          string
-		updates, sends int32 // attempts for getUpdates, a read-only method, and for any other method
+		updates, sends int32
 	}{
 		{reply: "ok", updates: 1, sends: 1},
 		{reply: "400", updates: 1, sends: 1},
@@ -710,7 +708,7 @@ func TestTelegram_RequestRetries(t *testing.T) {
 			reply.Store(&tt.reply)
 			tb.Timeout = 5 * time.Second
 			if tt.reply == "slow" {
-				tb.Timeout = 200 * time.Millisecond // the server never answers in time
+				tb.Timeout = 200 * time.Millisecond
 			}
 
 			wantOK := tt.reply == "ok" || tt.reply == "cut after the answer"
@@ -729,19 +727,16 @@ func TestTelegram_RequestRetries(t *testing.T) {
 			assert.Equal(t, wantOK, err == nil, "Send error: %v", err)
 			assert.Equal(t, tt.sends, attempts.Load(), "sendMessage attempts of Send")
 
-			// the reply to a subscriber goes through sendMessage as well
 			attempts.Store(0)
 			err = tb.sendText(context.Background(), 1, "text")
 			assert.Equal(t, wantOK, err == nil, "sendText error: %v", err)
 			assert.Equal(t, tt.sends, attempts.Load(), "sendMessage attempts of sendText")
 
-			// a method other than sendMessage that changes something, as the API's own name says
 			attempts.Store(0)
 			err = tb.Request(context.Background(), "forwardMessage?chat_id=1", []byte(`{}`), &struct{}{})
 			assert.Equal(t, wantOK, err == nil, "forwardMessage error: %v", err)
 			assert.Equal(t, tt.sends, attempts.Load(), "forwardMessage attempts")
 
-			// a read-only method in another case, telegram takes method names in any case
 			attempts.Store(0)
 			_ = tb.Request(context.Background(), "GETUPDATES", nil, &struct{}{})
 			if tt.reply != "hang up" {
@@ -751,7 +746,6 @@ func TestTelegram_RequestRetries(t *testing.T) {
 	}
 }
 
-// an answer that can't be decoded into what the caller passed is not a reason to ask again
 func TestTelegram_RequestDoesNotRetryDecodeIntoBadTarget(t *testing.T) {
 	var attempts atomic.Int32
 	ts := mockTelegramServer(func(w http.ResponseWriter, _ *http.Request) {
@@ -766,7 +760,6 @@ func TestTelegram_RequestDoesNotRetryDecodeIntoBadTarget(t *testing.T) {
 	assert.Equal(t, int32(1), attempts.Load())
 }
 
-// a message that could not be delivered because nothing listens is sent again
 func TestTelegram_RequestRetriesSendWhenNotConnected(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -822,7 +815,6 @@ func TestTelegram_SupportedHTMLKeepsLines(t *testing.T) {
 		{"<p>end</p>", "end"},
 		{"<p>one<!-- note --></p>two", "one\ntwo"},
 		{"one</br>two", "one\ntwo"},
-		// a newline already in the source is not doubled
 		{"<p>one</p>\n<p>two</p>\n", "one\ntwo"},
 		{"<p>one</p>\n\n<p>two</p>\n", "one\n\ntwo"},
 		{"<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n", "\na\nb"},
@@ -836,13 +828,11 @@ func TestTelegram_SupportedHTMLKeepsLines(t *testing.T) {
 	}
 }
 
-// net/http sends a GET again by itself when a reused connection closes without an answer, so a message
-// sent with GET could arrive twice
+// net/http can replay a GET on a reused connection and deliver the message twice
 func TestTelegram_RequestMethod(t *testing.T) {
 	type seen struct{ method, contentType, body string }
 	got := make(chan seen, 1)
 	ts := mockTelegramServer(func(w http.ResponseWriter, r *http.Request) {
-		// getMe of NewTelegram is answered by mockTelegramServer and does not get here
 		body, err := io.ReadAll(r.Body)
 		assert.NoError(t, err)
 		got <- seen{method: r.Method, contentType: r.Header.Get("Content-Type"), body: string(body)}
@@ -907,7 +897,6 @@ func TestTelegram_SendMessageNotRepeatedOnLostAnswer(t *testing.T) {
 		}
 		sends.Add(1)
 		_, _ = io.Copy(io.Discard, r.Body)
-		// the message is taken, the connection closes without an answer
 		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
 			_ = conn.Close()
 		}
@@ -919,7 +908,6 @@ func TestTelegram_SendMessageNotRepeatedOnLostAnswer(t *testing.T) {
 	for name, send := range map[string]func() error{
 		"Send":     func() error { return tb.Send(context.Background(), "telegram:1", "text") },
 		"sendText": func() error { return tb.sendText(context.Background(), 1, "text") },
-		// telegram takes method names in any case
 		"Request in lower case": func() error {
 			return tb.Request(context.Background(), "sendmessage?chat_id=1", []byte(`{"text":"text"}`), &struct{}{})
 		},
@@ -928,7 +916,7 @@ func TestTelegram_SendMessageNotRepeatedOnLostAnswer(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// a successful call leaves an idle connection, which the message then goes over
+			// a fresh connection would miss net/http's automatic GET retry
 			_, err := tb.getUpdates(context.Background())
 			require.NoError(t, err)
 			sends.Store(0)
