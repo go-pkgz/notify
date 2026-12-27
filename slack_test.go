@@ -110,7 +110,6 @@ func TestSlack_SendToID(t *testing.T) {
 		})
 	}
 
-	// anything else is a name: lower-case, starting with another letter or a digit, or just one letter
 	for _, name := range []string{"general", "customers", "2024", "C", "Cgeneral", "C0123-ABC"} {
 		t.Run(name, func(t *testing.T) {
 			ts.listCalls.Store(0)
@@ -131,7 +130,6 @@ func TestSlack_SendNameLookupUsesContext(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// the server notices the client went away only once the request body is read
 		_, _ = io.Copy(io.Discard, r.Body)
-		// the caller gives up while the listing is in flight
 		cancel()
 		select {
 		case <-r.Context().Done():
@@ -151,8 +149,8 @@ type mockSlackServer struct {
 	*httptest.Server
 	isServerDown    bool
 	listingIsBroken bool
-	lastMessage     url.Values   // form of the last chat.postMessage call
-	listCalls       atomic.Int32 // number of conversations.list calls
+	lastMessage     url.Values
+	listCalls       atomic.Int32
 }
 
 func (ts *mockSlackServer) newClient() *Slack {
