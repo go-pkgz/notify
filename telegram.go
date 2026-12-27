@@ -426,7 +426,7 @@ func (t *Telegram) Request(ctx context.Context, method string, b []byte, data an
 			retry = readOnly
 			return fmt.Errorf("failed to decode json response: %w", t.redactToken(body.err))
 		}
-		return fmt.Errorf("failed to decode json response: %w", err)
+		return fmt.Errorf("failed to decode json response: %w", t.redactToken(err))
 	})
 }
 
@@ -460,9 +460,9 @@ var botTokenRe = regexp.MustCompile(`\d+:[A-Za-z0-9_-]{8,}`)
 //
 // The token is part of every API URL, so it is in the URL field of a transport error. The server has a say in
 // the rest: the cause of a transport error can quote its answer, a redirect URL is the Location header as sent,
-// and an API error or a failed read of the body has its text in it. Something standing in for Telegram can echo
-// the request there in whatever encoding it likes, so these texts are scrubbed of the token itself, and withheld
-// if it may still be in them. See redactText.
+// and an API error, a failed read of the body or a failed decode of it can have its text in it. Something
+// standing in for Telegram can echo the request there in whatever encoding it likes, so these texts are scrubbed
+// of the token itself, and withheld if it may still be in them. See redactText.
 //
 // Returned unchanged are errors that quote nothing of the answer: network errors, errors wrapping
 // context.Canceled and an invalid escape in the configured token or URL.
