@@ -358,8 +358,8 @@ var errTelegramRedirect = errors.New("refusing to follow a telegram api redirect
 // twice. A failed connection through a proxy, or one cut short by Timeout, is not told apart from such
 // a case.
 //
-// An answer whose JSON decodes in full is a success even when the connection breaks after it, before
-// the body ends.
+// For an answer with status 200, it returns successfully as soon as it decodes the JSON, without
+// waiting for the end of the body.
 func (t *Telegram) Request(ctx context.Context, method string, b []byte, data any) error {
 	methodName, _, _ := strings.Cut(method, "?")
 	// telegram method names are case-insensitive, and the read-only ones are named get...
@@ -417,19 +417,31 @@ func (t *Telegram) Request(ctx context.Context, method string, b []byte, data an
 			return t.redactToken(t.parseError(resp.Body, resp.StatusCode))
 		}
 
-		// read in full before decoding, so a read failure is told apart from JSON that is not valid, which
-		// another attempt would not change; an answer that decodes is a success even if reading the rest
-		// of the body failed
-		body, readErr := io.ReadAll(resp.Body)
-		if err = json.NewDecoder(bytes.NewReader(body)).Decode(data); err == nil {
+		// a read failure is told apart from JSON that is not valid, which another attempt would not change
+		body := &readErrKeeper{r: resp.Body}
+		if err = json.NewDecoder(body).Decode(data); err == nil {
 			return nil
 		}
-		if readErr != nil {
+		if body.err != nil {
 			retry = readOnly
-			return fmt.Errorf("failed to decode json response: %w", t.redactToken(readErr))
+			return fmt.Errorf("failed to decode json response: %w", t.redactToken(body.err))
 		}
 		return fmt.Errorf("failed to decode json response: %w", err)
 	})
+}
+
+// readErrKeeper keeps the error that ended the reading of r, unless it is the regular io.EOF
+type readErrKeeper struct {
+	r   io.Reader
+	err error
+}
+
+func (k *readErrKeeper) Read(p []byte) (n int, err error) {
+	n, err = k.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		k.err = err
+	}
+	return n, err
 }
 
 // connectFailed reports whether a request failed because the direct connection to the server could not
